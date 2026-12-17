@@ -1,0 +1,186 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidCompanyId(companyId) {
+      return companyId in ['shalimar', 'al_nahas', 'daewoo', 'skyways', 'faisal_movers'];
+    }
+
+    function isValidBusTrip(data) {
+      return data.driverId is string && data.driverId.size() >= 1 && data.driverId.size() <= 128 &&
+             data.driverName is string && data.driverName.size() >= 1 && data.driverName.size() <= 60 &&
+             isValidCompanyId(data.companyId) &&
+             data.busNumber is string && data.busNumber.size() >= 2 && data.busNumber.size() <= 20 &&
+             data.routeName is string && data.routeName.size() >= 3 && data.routeName.size() <= 80 &&
+             data.originCity is string && data.originCity.size() >= 2 && data.originCity.size() <= 40 &&
+             data.destinationCity is string && data.destinationCity.size() >= 2 && data.destinationCity.size() <= 40 &&
+             data.nextStop is string && data.nextStop.size() >= 1 && data.nextStop.size() <= 60 &&
+             data.status in ['active', 'paused', 'ended'] &&
+             data.latitude is number && data.latitude >= -90.0 && data.latitude <= 90.0 &&
+             data.longitude is number && data.longitude >= -180.0 && data.longitude <= 180.0 &&
+             data.speedKmh is number && data.speedKmh >= 0.0 && data.speedKmh <= 200.0 &&
+             data.bearing is number && data.bearing >= 0.0 && data.bearing <= 360.0 &&
+             data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 2880 &&
+             data.seatStatus in ['available', 'limited', 'full'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.role in ['passenger', 'driver'] &&
+             isValidCompanyId(data.preferredCompanyId) &&
+             data.languageCode in ['en', 'ur'] &&
+             (!('defaultBusNumber' in data) || (data.defaultBusNumber is string && data.defaultBusNumber.size() <= 20)) &&
+             (!('defaultRouteName' in data) || (data.defaultRouteName is string && data.defaultRouteName.size() <= 80));
+    }
+
+    function isValidSavedRoute(data) {
+      return isValidCompanyId(data.companyId) &&
+             data.routeName is string && data.routeName.size() >= 3 && data.routeName.size() <= 80 &&
+             data.boardingStop is string && data.boardingStop.size() >= 1 && data.boardingStop.size() <= 60;
+    }
+
+    match /bus_trips/{tripId} {
+      // Passengers can read active/paused trips; drivers can read all their own trips including ended ones.
+      allow get: if isSignedIn() &&
+                    isValidId(tripId) &&
+                    (existing().driverId == request.auth.uid || existing().status in ['active', 'paused']);
+
+      allow list: if isSignedIn() &&
+                     (existing().driverId == request.auth.uid || existing().status in ['active', 'paused']);
+
+      allow create: if isSignedIn() &&
+                       isValidId(tripId) &&
+                       incoming().driverId == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       incoming().keys().hasAll([
+                         'driverId', 'driverName', 'companyId', 'busNumber', 'routeName',
+                         'originCity', 'destinationCity', 'nextStop', 'status',
+                         'latitude', 'longitude', 'speedKmh', 'bearing',
+                         'etaMinutes', 'seatStatus', 'startedAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'driverId', 'driverName', 'companyId', 'busNumber', 'routeName',
+                         'originCity', 'destinationCity', 'nextStop', 'status',
+                         'latitude', 'longitude', 'speedKmh', 'bearing',
+                         'etaMinutes', 'seatStatus', 'startedAt', 'updatedAt'
+                       ]) &&
+                       isValidBusTrip(incoming()) &&
+                       incoming().startedAt is timestamp &&
+                       incoming().startedAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(tripId) &&
+                       isValidBusTrip(incoming()) &&
+                       existing().driverId == request.auth.uid &&
+                       existing().status != 'ended' &&
+                       incoming().driverId == existing().driverId &&
+                       incoming().companyId == existing().companyId &&
+                       incoming().startedAt == existing().startedAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       (
+                         // Action 1: Live GPS telemetry ping
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'latitude', 'longitude', 'speedKmh', 'bearing', 'etaMinutes', 'nextStop', 'updatedAt'
+                         ]) ||
+                         // Action 2: Driver trip status / stop / seat availability update
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'nextStop', 'etaMinutes', 'seatStatus', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(tripId) &&
+                       existing().driverId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'role', 'preferredCompanyId', 'languageCode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'role', 'preferredCompanyId',
+                         'defaultBusNumber', 'defaultRouteName', 'languageCode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'role', 'preferredCompanyId',
+                         'defaultBusNumber', 'defaultRouteName', 'languageCode', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId;
+
+      match /saved_routes/{routeId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(routeId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['companyId', 'routeName', 'boardingStop', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['companyId', 'routeName', 'boardingStop', 'createdAt', 'updatedAt']) &&
+                         isValidSavedRoute(incoming()) &&
+                         incoming().createdAt is timestamp &&
+                         incoming().createdAt <= request.time &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time;
+
+        allow update: if isSignedIn() &&
+                         isValidId(routeId) &&
+                         request.auth.uid == userId &&
+                         isValidSavedRoute(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['boardingStop', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(routeId) &&
+                         request.auth.uid == userId;
+      }
+    }
+  }
+}

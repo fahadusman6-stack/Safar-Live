@@ -1,0 +1,6 @@
+{
+  "name": "Safar Live",
+  "description": "Multi-company live bus tracking and driver GPS sharing app for transport companies including Shalimar, Al-Nahas, Daewoo, and Skyways.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

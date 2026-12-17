@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Safar Live</string>
+    <string name="tagline_en">Live Intercity Bus Radar &amp; Driver Location Sharing</string>
+    <string name="tagline_ur">لائیو بس ٹریکنگ اور ڈرائیور لوکیشن شیئرنگ</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="notification_channel_name">Driver Live Location</string>
+    <string name="notification_channel_desc">Broadcasts your bus GPS location to waiting passengers in real time.</string>
+</resources>
